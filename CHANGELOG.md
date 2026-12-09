@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.3.0
+
+### Added
+
+- `lookalike:state-change` (`state-change` on `createWidget` and the loader, `onStateChange` and `onEvent` in React) reports what the avatar is doing: `idle`, `listening`, `thinking` or `speaking`. `thinking` lasts while it works on its reply, including tool calls and a holding line such as "Let me check", so the turn is over when the state returns to `listening`. Embeds that predate it never send it.
+- `resolveTool` takes one object: `{ toolCallId, output }` for a result, `{ toolCallId, state: "output-error", errorText }` for an error and `{ toolCallId, state: "output-denied", reason }` for the visitor's decline.
+- `lookalike:tool-call` carries `toolCallId`, `toolName` and `input`.
+- `lookalike:message` carries the line's `messageId`.
+- `defineTool` accepts `expectsResponse: false` for tools that only change the page, so the avatar keeps talking. The handler still runs and its result is still sent, but nothing waits for it.
+- `defineTool` accepts `timeoutSecs`, in whole seconds from 1 to 120, to set how long the avatar waits for a tool's result. Any other value throws a `RangeError`; in a plain `{ description, parameters, handler }` tool it is ignored with a console warning.
+- `UserRejectedError`: throw it from a handler when the visitor declines. The avatar learns that nothing was done, and no `lookalike:error` fires. Any error whose `name` is `"UserRejectedError"` counts.
+- `injectContext(text, contextId)` replaces the earlier context sent with the same `contextId`, so context that changes, such as a cart or the current page, stays current instead of piling up. Without an ID, context is added exactly as before.
+- `lookalike:error` fires when the service refuses `speak(text)` or `injectContext(text)` because the embed lacks the **Scripted speech** or **Page context** permission. Earlier versions of this package ignore the refusal, so a refused command is silent there.
+- The teaser has a dismiss button, and Esc inside it dismisses it too.
+- A widget dragged off a side edge leaves a tab on screen; tap or pull the tab to bring it back.
+- The frame's accessible title names the avatar ("Chat with Ava") once the embed sends her name.
+
+### Changed
+
+- The floating widget rests the same distance from both edges of its corner. "Powered by Lookalike" sits in the gap under the avatar, centred on it, and no longer takes a row of its own.
+- The teaser no longer moves the widget or the attribution when it shows or hides. While the widget is dragged it fades with the distance from its corner and returns as the widget nears a corner, above the avatar at a bottom corner and below it at a top one.
+- A teaser that is due waits for the avatar's greeting instead of being skipped when the greeting arrives late.
+- Phones in landscape get the phone layout too. The fullscreen text chat follows the visible part of the screen, so the composer stays above an on-screen keyboard, and the page behind it does not scroll.
+- The wire protocol is 2.1.0: tool specs carry `expects_response` and `response_timeout_secs`, `tool-result` carries `errorType: "user_rejected"`, `inject-context` accepts `contextId`, and the embed may send `lookalike-agent-state`, `lookalike-widget-error`, a `messageId` on `lookalike-message` and a `name` on `lookalike-widget-greeting`. Embeds on 2.0.0 do not act on the new fields: the avatar waits for every result with the default timeout, hears a decline as an ordinary error, and context sent with an ID adds to the earlier context instead of replacing it.
+
+### Deprecated
+
+- `resolveTool(id, result, error)` with positional arguments, and `id`, `name` and `args` on `lookalike:tool-call`. Both keep working.
+
 ## 3.2.0
 
 ### Added

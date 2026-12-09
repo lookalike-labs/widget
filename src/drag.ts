@@ -46,7 +46,14 @@ export interface AttachOptions {
    * wrapper, so it's already aligned vertically — no centreY needed.
    */
   onPeekProgress?: (progress: { left: number; right: number }) => void
+  /**
+   * Reports, on every position update, the corner nearest the widget and how far (px) the widget is from its
+   * resting place there: 0 at rest. Lets the host tie what hangs off the widget to the drag itself.
+   */
+  onMove?: (state: { corner: CornerAnchor; distance: number }) => void
 }
+
+export type CornerAnchor = Exclude<DragAnchor, "left-peek" | "right-peek">
 
 export interface DragHandle {
   /** Toggle whether drag input is accepted. Disabling cancels any in-flight drag. */
@@ -294,6 +301,18 @@ export function attachDragHarness(opts: AttachOptions): DragHandle {
   function applyTransform() {
     target.style.transform = `translate3d(${pos.x - cssBase.x}px, ${pos.y - cssBase.y}px, 0)`
     emitPeekProgress()
+    emitMove()
+  }
+
+  function emitMove() {
+    if (!opts.onMove) return
+    const c = getContainerRect()
+    const w = getWidgetSize()
+    const left = pos.x + w.w / 2 < c.w / 2
+    const top = pos.y + w.h / 2 < c.h / 2
+    const corner: CornerAnchor = left ? (top ? "top-left" : "bottom-left") : top ? "top-right" : "bottom-right"
+    const rest = anchorToPosition(corner, pos)
+    opts.onMove({ corner, distance: Math.hypot(pos.x - rest.x, pos.y - rest.y) })
   }
 
   // Peek doesn't emerge until the widget is almost entirely offscreen, then
