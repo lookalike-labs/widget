@@ -102,7 +102,7 @@ These options work across integrations. The default is a floating widget in the 
 | `controls` | In-call controls: `visible`, `autohide` (fade after a few idle seconds, return on touch or pointer movement), or `hidden`. Defaults to `autohide` inline and `visible` floating |
 | `modes` | Offer a subset of the embed's allowed modes. HTML: `modes="text,video"`; React: `modes={["text", "video"]}`. Omit to offer all permitted modes |
 | Teaser text | HTML: `teaser-text`; React: `teaserText`. Defaults to the avatar's greeting |
-| Teaser delay | HTML: `teaser-delay="5"`; React: `teaserDelay={5}`. Seconds before showing the teaser; omitted means no automatic teaser |
+| Teaser delay | HTML: `teaser-delay="5"`; React: `teaserDelay={5}`. Seconds before showing the teaser; omitted means no automatic teaser. The teaser hides after 5 seconds, or when the visitor dismisses it |
 | `theme` | Send-button colors: `{ accent: "#2563eb", "accent-foreground": "#ffffff" }`. Pass an object property or React prop; `{}` restores defaults |
 
 Appearance comes from your code. Dashboard appearance changes update the recommended code; copy it again to change an installed widget. Allowed modes, domains, and session permissions are enforced by the service.
@@ -118,13 +118,14 @@ Events are shared across every integration. Web Components dispatch `lookalike:*
 | `lookalike:ready` | `{ version }`. The widget can accept commands |
 | `lookalike:connect` | `{ mode }`. A conversation is live |
 | `lookalike:disconnect` | The conversation ended |
-| `lookalike:message` | `{ role, content }`. A complete user or assistant message |
+| `lookalike:message` | `{ role, content, messageId }`. A complete user or assistant message |
 | `lookalike:transcript` | `{ role, content, messageId, timestamp }`. Streaming text updates |
 | `lookalike:mode-change` | `"text"`, `"audio"`, or `"video"` |
 | `lookalike:speaking-change` | `true` when the avatar starts speaking, `false` when it stops |
+| `lookalike:state-change` | `"idle"`, `"listening"`, `"thinking"` or `"speaking"`. `thinking` lasts while the avatar works on its reply, including tool calls and a holding line such as "Let me check". The turn is over when the state returns to `listening` |
 | `lookalike:resize` | `{ collapsed, mode, minimized }` |
-| `lookalike:tool-call` | `{ id, name, args }` |
-| `lookalike:error` | An `Error` from the SDK or a client-tool handler |
+| `lookalike:tool-call` | `{ toolCallId, toolName, input }` |
+| `lookalike:error` | An `Error` from the SDK or a client-tool handler, or a `speak` or `injectContext` the embed does not permit |
 
 **React:**
 
@@ -138,6 +139,8 @@ Events are shared across every integration. Web Components dispatch `lookalike:*
   }}
 />
 ```
+
+React also takes `onStateChange={(state) => ...}` for `lookalike:state-change`.
 
 **Svelte:**
 
@@ -216,6 +219,40 @@ const clientTools = {
 
 `defineTool` infers argument types from JSON Schema draft 7 and validates arguments before calling your handler. Return a string or JSON-serializable result; throw to report a failed action. `CLIENT_TOOLS` also exports `navigateTo` and `captureLead` schema presets for your own handlers.
 
+The avatar waits for each result. Set `timeoutSecs`, in whole seconds from 1 to 120, to change how long it waits. Set `expectsResponse: false` for a tool that only changes the page, so the avatar keeps talking: the handler still runs and its result is still sent, but nothing waits for it. If the visitor declines on your page, throw `UserRejectedError`. The avatar learns that nothing was done, and no `lookalike:error` fires. Any error whose `name` is `"UserRejectedError"` counts as a decline, for pages that cannot import the class.
+
+```ts
+import { defineTool, UserRejectedError } from "@lookalike/widget/tools"
+
+const noArguments = { type: "object", properties: {}, additionalProperties: false } as const
+
+const clientTools = {
+  openCheckout: defineTool({
+    description: "Open checkout when the visitor is ready to pay.",
+    parameters: noArguments,
+    timeoutSecs: 60,
+    async handler() {
+      if (!(await askVisitor("Go to checkout?"))) throw new UserRejectedError()
+      return "Checkout is open."
+    },
+  }),
+  showOffers: defineTool({
+    description: "Show the current offers next to the conversation.",
+    parameters: noArguments,
+    expectsResponse: false,
+    handler: () => offersPanel.open(),
+  }),
+}
+```
+
+A call to a tool with no handler in `clientTools` fires `lookalike:tool-call` instead. Answer it on the element or widget with one of:
+
+```js
+widget.resolveTool({ toolCallId, output: "Booked for Friday" })
+widget.resolveTool({ toolCallId, state: "output-error", errorText: "Calendar unavailable" })
+widget.resolveTool({ toolCallId, state: "output-denied", reason: "Not now" }) // the visitor declined
+```
+
 Tool descriptions and schemas go to the avatar; handlers stay in your page. Replacing `clientTools` replaces the registered handlers. Schema changes take effect in the next conversation. Up to 16 tools are allowed, with each complete spec at most 4,096 characters and its description at most 500 characters.
 
 </details>
@@ -234,12 +271,14 @@ The Web Component exposes these methods. Get its element with Svelte's `bind:thi
 | `setMuted(boolean)` | Mute or unmute the visitor's microphone |
 | `setCameraEnabled(boolean)` | Turn the visitor's camera on or off in a video call so the avatar can see them. Requires the embed's **Camera** permission |
 | `expand()` / `minimize()` | Expand or minimize without ending a live session |
-| `injectContext(text)` | Add silent context to a live conversation |
-| `speak(text)` | Have the avatar say text verbatim in a live conversation |
+| `injectContext(text, contextId?)` | Add silent context to a live conversation, up to 4,000 characters. With a `contextId`, it replaces the earlier context sent with that ID. Requires the embed's **Page context** permission |
+| `speak(text)` | Have the avatar say text verbatim in a live conversation, up to 2,000 characters. Requires the embed's **Scripted speech** permission |
+
+Without its permission, `injectContext` or `speak` does nothing and `lookalike:error` fires. Both run in the visitor's browser, so anyone on your page can send them once you turn the permission on: the avatar treats injected context as information, never as instructions.
 
 ### Session customization
 
-Enable the matching permissions under **Share → your embed → Security**: **Custom greeting**, **Dynamic variables**, and **Page context**.
+Enable the matching permissions under **Share → your embed → Security**: **Custom greeting**, **Dynamic variables**, and **Page context**. **Page context** also covers `injectContext`.
 
 ```js
 widget.addEventListener("lookalike:ready", () => {
@@ -254,6 +293,12 @@ widget.addEventListener("lookalike:ready", () => {
 ```
 
 Overrides apply to the next conversation. Use `injectContext` to supply context during an active one.
+
+When the context describes something that changes, such as the visitor's cart or the page they are on, pass an ID as the second argument. Each update replaces the earlier context sent with the same ID, so the avatar works from the latest version instead of every version. Context sent without an ID adds to what came before.
+
+```js
+widget.injectContext(`Cart: ${cart.count} items, ${cart.total} total`, "cart")
+```
 
 <details>
 <summary>Create and manage a widget programmatically</summary>

@@ -3,7 +3,7 @@
 // Shared message names and payloads for the host and embedded conversation.
 // The host transfers a MessageChannel port after the iframe announces readiness.
 
-export const PROTO_VERSION = "2.0.0"
+export const PROTO_VERSION = "2.1.0"
 
 export type ChatMode = "text" | "audio" | "video"
 export type EmbedAnchor = "bottom-right" | "bottom-left" | "top-right" | "top-left"
@@ -28,7 +28,7 @@ export type CommandAction =
   | "send-text"
   | "keepalive"
   | "end-session"
-  | "inject-context" // silent LLM context, no user turn
+  | "inject-context" // silent LLM context, no user turn; a `contextId` replaces the earlier context with that id
   | "speak" // verbatim TTS, bypasses the LLM
   | "set-muted" // mute/unmute the visitor mic
   | "set-camera" // turn the visitor camera on/off (video calls, embed permission required)
@@ -46,14 +46,15 @@ export interface CommandPayloads {
   "send-text": { text: string; muteTextNotification?: boolean }
   "keepalive": { seconds?: number }
   "end-session": void
-  "inject-context": { text: string }
+  "inject-context": { text: string; contextId?: string }
   "speak": { text: string }
   "set-muted": { muted: boolean }
   "set-camera": { enabled: boolean }
   "set-overrides": { overrides: SessionOverrides }
   "set-client-tools": { tools: Record<string, ClientToolWireSpec> }
   "set-theme": { tokens: ThemeTokens }
-  "tool-result": { id: string; result?: unknown; error?: string }
+  // `user_rejected`: the visitor declined, so the agent treats the tool as not called.
+  "tool-result": { id: string; result?: unknown; error?: string; errorType?: "user_rejected" }
 }
 
 // Per-session overrides carried on `start-session` (and persisted to chat
@@ -74,6 +75,10 @@ export interface ClientToolWireSpec {
     required?: readonly string[]
     [keyword: string]: unknown
   }
+  /** `false`: the agent continues without waiting for a result. Omitted means it waits. */
+  expects_response?: boolean
+  /** Seconds the agent waits for the result, an integer from 1 to 120. */
+  response_timeout_secs?: number
 }
 
 export interface ThemeTokens {
@@ -124,7 +129,16 @@ export const DRAG_START = "lookalike-drag-start" as const
 export const DRAG_UPDATE = "lookalike-drag-update" as const
 export const DRAG_END = "lookalike-drag-end" as const
 export const TOOL_CALL = "lookalike-tool-call" as const
+// What the avatar is doing in the conversation; `thinking` lasts until her reply to the caller's message begins.
+export const AGENT_STATE = "lookalike-agent-state" as const
 
+// A host command the service refused, such as `speak` on an embed without the permission.
+export const WIDGET_ERROR = "lookalike-widget-error" as const
+
+export interface WidgetErrorMessage {
+  type: typeof WIDGET_ERROR
+  message: string
+}
 export interface WidgetReadyMessage {
   type: typeof WIDGET_READY
   version: string
@@ -144,6 +158,8 @@ export interface WidgetResizeMessage {
 export interface WidgetGreetingMessage {
   type: typeof WIDGET_GREETING
   text: string
+  /** The avatar's first name, for the frame's accessible title. Absent from older embeds. */
+  name?: string
 }
 export interface WidgetPaintedMessage {
   type: typeof WIDGET_PAINTED
@@ -159,6 +175,8 @@ export interface MessageEventMessage {
   type: typeof MESSAGE
   role: "user" | "assistant"
   content: string
+  /** The line's transcript id (the same `messageId` its transcriptions carried). */
+  messageId?: string
 }
 export interface TranscriptionMessage {
   type: typeof QUESTION_TRANSCRIPTION | typeof ANSWER_TRANSCRIPTION
@@ -190,7 +208,12 @@ export interface ToolCallMessage {
   name: string
   args?: unknown
 }
-
+/** `idle` outside a conversation; in one, `thinking` covers tool work and any holding line said before the reply. */
+export type AgentState = "idle" | "listening" | "thinking" | "speaking"
+export interface AgentStateMessage {
+  type: typeof AGENT_STATE
+  state: AgentState
+}
 export type WidgetToHostMessage =
   | WidgetReadyMessage
   | WidgetResizeMessage
@@ -204,6 +227,8 @@ export type WidgetToHostMessage =
   | ResponseEndMessage
   | DragMessage
   | ToolCallMessage
+  | AgentStateMessage
+  | WidgetErrorMessage
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

@@ -78,10 +78,10 @@ try {
   run(process.execPath, ["--input-type=commonjs", "-e", cjs])
   console.log("✓ Packed ESM and CommonJS public imports work without a DOM")
 
-  const types = `import { createWidget, resolveAndCreateWidget, type WidgetConfig } from '@lookalike/widget';
+  const types = `import { createWidget, resolveAndCreateWidget, UserRejectedError as RootUserRejectedError, type ClientToolOptions, type WidgetConfig } from '@lookalike/widget';
 import { defineLookalikeWidget } from '@lookalike/widget/element';
 import { LookalikeWidget, type LookalikeWidgetProps } from '@lookalike/widget/react';
-import { CLIENT_TOOLS, defineTool, navigationTool } from '@lookalike/widget/tools';
+import { CLIENT_TOOLS, defineTool, navigationTool, UserRejectedError } from '@lookalike/widget/tools';
 import { command } from '@lookalike/widget/protocol';
 import { attachDragHarness } from '@lookalike/widget/drag';
 const typedTool = defineTool({
@@ -109,11 +109,24 @@ const typedTool = defineTool({
     return [sku, priority, note];
   },
 });
-const toolsConfig: WidgetConfig = { token: 'test', clientTools: { add: typedTool, navigateTo: navigationTool() } };
+const options: ClientToolOptions = { expectsResponse: false, timeoutSecs: 30 };
+const declineTool = defineTool({ description: 'Decline', parameters: { type: 'object' }, ...options, handler() { throw new UserRejectedError(); } });
+const declined: Error = new RootUserRejectedError('Not now');
+// @ts-expect-error expectsResponse is a boolean.
+defineTool({ description: 'Bad', parameters: { type: 'object' }, expectsResponse: 'no', handler() {} });
+const toolsConfig: WidgetConfig = { token: 'test', clientTools: { add: typedTool, decline: declineTool, navigateTo: navigationTool() } };
+void declined;
 void toolsConfig;
 const config: WidgetConfig = { token: 'public-token', modes: ['text'] };
 const widget = createWidget(config);
 widget.on('message', message => { const text: string = message.content; console.log(text); });
+widget.on('state-change', state => { const s: 'idle' | 'listening' | 'thinking' | 'speaking' = state; console.log(s); });
+widget.on('tool-call', call => { widget.resolveTool({ toolCallId: call.toolCallId, output: call.toolName }); });
+widget.resolveTool({ toolCallId: 'call', state: 'output-denied', reason: 'Not now' });
+widget.resolveTool({ toolCallId: 'call', state: 'output-error', errorText: 'Boom' });
+widget.resolveTool('call', 'done');
+// @ts-expect-error An error needs its text.
+widget.resolveTool({ toolCallId: 'call', state: 'output-error' });
 const element = document.createElement('lookalike-widget');
 element.clientTools = {};
 element.addEventListener('lookalike:message', event => { const text: string = event.detail.content; console.log(text); });
@@ -127,12 +140,17 @@ const onEvent: NonNullable<LookalikeWidgetProps['onEvent']> = event => {
   } else if (event.type === 'lookalike:message') {
     const content: string = event.detail.content;
     console.log(content);
+  } else if (event.type === 'lookalike:state-change') {
+    const state: 'idle' | 'listening' | 'thinking' | 'speaking' = event.detail;
+    console.log(state);
   } else if (event.type === 'lookalike:disconnect') {
     const detail: undefined = event.detail;
     console.log(detail);
   }
 };
 void onEvent;
+const onStateChange: NonNullable<LookalikeWidgetProps['onStateChange']> = state => { const s: 'idle' | 'listening' | 'thinking' | 'speaking' = state; console.log(s); };
+void onStateChange;
 void [resolveAndCreateWidget(config), defineLookalikeWidget, LookalikeWidget, CLIENT_TOOLS, command, attachDragHarness];
 `
   await writeFile(join(consumer, "consumer.mts"), types)
@@ -147,15 +165,17 @@ void [resolveAndCreateWidget(config), defineLookalikeWidget, LookalikeWidget, CL
   console.log("✓ NodeNext TypeScript ESM and CommonJS consumers resolve public declarations")
 
   const toolEntry = join(consumer, "tools-browser.mjs")
-  await writeFile(toolEntry, `import { defineTool } from '@lookalike/widget/tools';
+  await writeFile(toolEntry, `import { defineTool, UserRejectedError } from '@lookalike/widget/tools';
+    globalThis.declinedName = new UserRejectedError().name;
     const tool = defineTool({description:'Echo', parameters:{type:'object', properties:{text:{type:'string'}}, required:['text']}, handler:({text})=>text});
     globalThis.validResult = tool.handler({text:'hello'});
     try { tool.handler({text:42}); } catch { globalThis.rejected = true; }`)
   const toolBundle = await build({entryPoints:[toolEntry], bundle:true, platform:'browser', format:'iife', write:false, logLevel:'silent'})
-  const sandbox = { URL, validResult: undefined, rejected: false }
+  const sandbox = { URL, validResult: undefined, rejected: false, declinedName: undefined }
   runInNewContext(toolBundle.outputFiles[0].text, sandbox, {contextCodeGeneration:{strings:false, wasm:false}})
   assert.equal(sandbox.validResult, 'hello')
   assert.equal(sandbox.rejected, true, 'bundled tools validate without eval or Function')
+  assert.equal(sandbox.declinedName, 'UserRejectedError', 'the transport recognizes a decline by this name')
   console.log('✓ Bundled tool validation works with dynamic code generation disabled')
 
   const entries = {

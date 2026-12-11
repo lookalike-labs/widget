@@ -1,6 +1,6 @@
 import type { FromSchema, JSONSchema } from "json-schema-to-ts"
-import type { ClientToolDef } from "./core/types"
-import { validateToolArguments } from "./core/tool-validation"
+import type { ClientToolDef, ClientToolOptions } from "./core/types"
+import { isTimeoutSecs, validateToolArguments } from "./core/tool-validation"
 
 export interface ClientToolSpec {
   /** LLM-facing description: when to call it. */
@@ -57,18 +57,28 @@ export function isClientToolName(name: string): name is ClientToolName {
   return Object.hasOwn(CLIENT_TOOLS, name)
 }
 
+/** Throw from a handler when the visitor declines; the agent treats the tool as not called. */
+export class UserRejectedError extends Error {
+  constructor(message = "The visitor declined.") {
+    super(message)
+    this.name = "UserRejectedError"
+  }
+}
+
 /** Define a JSON Schema tool with inferred, validated handler arguments. */
 export function defineTool<
   const S extends JSONSchema,
   Args = FromSchema<S, { keepDefaultedPropertiesOptional: true }>,
->(definition: {
+>(definition: ClientToolOptions & {
   description: string
   parameters: S & ClientToolSpec["parameters"]
   handler: (args: NoInfer<Args>) => unknown | Promise<unknown>
 }): ClientToolDef {
+  if (definition.timeoutSecs !== undefined && !isTimeoutSecs(definition.timeoutSecs)) {
+    throw new RangeError("timeoutSecs must be whole seconds from 1 to 120")
+  }
   return {
-    description: definition.description,
-    parameters: definition.parameters,
+    ...definition,
     handler(args) {
       assertToolArguments<Args>(definition.parameters, args)
       return definition.handler(args)
