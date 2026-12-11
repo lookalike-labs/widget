@@ -133,6 +133,13 @@ export function openTransport(opts: TransportOptions, hooks: TransportHooks = {}
   let port: MessagePort | null = null
   let instanceId: string | null = null
   let lastLiveMode: ChatMode | null = null
+  // A conversation that ends is idle whatever its last report said: a hang-up tears the frame's session down at once.
+  let agentState: AgentState = "idle"
+  const setAgentState = (state: AgentState) => {
+    if (state === agentState) return
+    agentState = state
+    emitter.emit("state-change", state)
+  }
   let destroyed = false
 
   function frameWindow(): Window | null {
@@ -262,6 +269,7 @@ export function openTransport(opts: TransportOptions, hooks: TransportHooks = {}
       case SESSION_END:
         lastLiveMode = null
         emitter.emit("disconnect")
+        setAgentState("idle")
         break
       case MESSAGE:
         if (d.role === "user" || d.role === "assistant") {
@@ -293,7 +301,7 @@ export function openTransport(opts: TransportOptions, hooks: TransportHooks = {}
         void runClientTool(d.id, d.name, d.args)
         break
       case AGENT_STATE:
-        if (isAgentState(d.state)) emitter.emit("state-change", d.state)
+        if (isAgentState(d.state)) setAgentState(d.state)
         break
       case WIDGET_ERROR:
         if (typeof d.message === "string") emitter.emit("error", new Error(d.message))

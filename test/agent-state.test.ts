@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createTransport } from "../src/core/transport"
-import { AGENT_STATE, MESSAGE, PROTO_VERSION, WIDGET_READY } from "../src/protocol"
+import { AGENT_STATE, MESSAGE, PROTO_VERSION, SESSION_END, WIDGET_READY } from "../src/protocol"
 import { installDOM } from "./dom"
 
 /** A transport connected to a stub channel, with a way to push embed messages into it. */
@@ -50,6 +50,16 @@ test("the avatar's state reaches the page as one of four values, and anything el
   transport.emitter.on("state-change", state => states.push(state))
   for (const state of ["listening", "thinking", "speaking", "initializing", 3, "idle"]) push({ type: AGENT_STATE, state })
   assert.deepEqual(states, ["listening", "thinking", "speaking", "idle"])
+})
+
+test("the end of a conversation is idle, said once", (t) => {
+  const { transport, push, restore } = connected()
+  t.after(restore)
+  const states: string[] = []
+  transport.emitter.on("state-change", state => states.push(state))
+  // A hang-up tears the embed's session down before it can report its last state.
+  for (const data of [{ type: AGENT_STATE, state: "speaking" }, { type: SESSION_END }, { type: AGENT_STATE, state: "idle" }]) push(data)
+  assert.deepEqual(states, ["speaking", "idle"])
 })
 
 test("a message reaches the page as role, content and its id only", (t) => {

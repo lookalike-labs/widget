@@ -4,7 +4,7 @@
 
 ### Added
 
-- `lookalike:state-change` (`state-change` on `createWidget` and the loader, `onStateChange` and `onEvent` in React) reports what the avatar is doing: `idle`, `listening`, `thinking` or `speaking`. `thinking` lasts while it works on its reply, including tool calls and a holding line such as "Let me check", so the turn is over when the state returns to `listening`. Embeds that predate it never send it.
+- `lookalike:state-change` (`state-change` on `createWidget` and the loader, `onStateChange` and `onEvent` in React) reports what the avatar is doing: `idle`, `listening`, `thinking` or `speaking`. `thinking` lasts while it works on its reply, including tool calls and a holding line such as "Let me check", so the turn is over when the state returns to `listening`. It is `idle` once the conversation ends. Embeds that predate it never send it.
 - `resolveTool` takes one object: `{ toolCallId, output }` for a result, `{ toolCallId, state: "output-error", errorText }` for an error and `{ toolCallId, state: "output-denied", reason }` for the visitor's decline.
 - `lookalike:tool-call` carries `toolCallId`, `toolName` and `input`.
 - `lookalike:message` carries the line's `messageId`.
@@ -14,7 +14,7 @@
 - `injectContext(text, contextId)` replaces the earlier context sent with the same `contextId`, so context that changes, such as a cart or the current page, stays current instead of piling up. Without an ID, context is added exactly as before.
 - `lookalike:error` fires when the service refuses `speak(text)` or `injectContext(text)` because the embed lacks the **Scripted speech** or **Page context** permission. Earlier versions of this package ignore the refusal, so a refused command is silent there.
 - The teaser has a dismiss button, and Esc inside it dismisses it too.
-- A widget dragged off a side edge leaves a tab on screen; tap or pull the tab to bring it back.
+- A widget dragged off a side edge leaves a tab on screen; tap or pull the tab to bring it back, or press Enter or Space on it.
 - The frame's accessible title names the avatar ("Chat with Ava") once the embed sends her name.
 
 ### Changed

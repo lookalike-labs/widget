@@ -405,13 +405,16 @@ export function buildWidget(config: WidgetConfig, extend?: WidgetExtension): Wid
   if (!inline && cfg.draggable !== false) {
     // Docked off a side edge, the widget leaves a tab on screen: tap it to bring the widget back, or pull it.
     const peeks = (["left", "right"] as const).map((side) => {
-      const el = document.createElement("div")
+      const el = document.createElement("button")
+      el.type = "button"
       el.className = `lk-peek lk-peek-${side}`
-      el.setAttribute("role", "button")
+      el.tabIndex = -1
       el.setAttribute("aria-label", "Show the chat")
       el.append(chevron(side === "left" ? "right" : "left"))
       let progress = 0
       let grab: { startX: number; startY: number; prevX: number; virtualX: number; t: number; dragging: boolean } | null = null
+      // A pull can end in a click too: that one must not bring the widget back.
+      let pulled = false
       // Inside the ramp the widget moves twice as fast as the pointer, so the grab point passes from the tab to it.
       const factor = () => (progress > 0 && progress < 1 ? 2 : 1)
       el.addEventListener("pointerdown", (e) => {
@@ -437,17 +440,19 @@ export function buildWidget(config: WidgetConfig, extend?: WidgetExtension): Wid
         try {
           el.releasePointerCapture?.(e.pointerId)
         } catch { /* not captured */ }
-        if (!g || !drag) return
-        if (g.dragging) drag.endDrag()
-        else drag.snapToNearestCorner()
+        if (!g?.dragging || !drag) return
+        pulled = true
+        setTimeout(() => (pulled = false))
+        drag.endDrag()
       })
       el.addEventListener("pointercancel", () => {
         const g = grab
         grab = null
         if (g?.dragging) drag?.cancelDrag()
       })
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") drag?.snapToNearestCorner()
+      // A tap, Enter, Space and a screen reader's activation all arrive as a click.
+      el.addEventListener("click", () => {
+        if (!pulled) drag?.snapToNearestCorner()
       })
       wrap.append(el)
       return {
@@ -456,8 +461,7 @@ export function buildWidget(config: WidgetConfig, extend?: WidgetExtension): Wid
           el.classList.toggle("on", p > 0)
           // 1px tucks under the frame, so the visible tab is exactly its share of PEEK_WIDTH.
           el.style.width = `${p * PEEK_WIDTH + 1}px`
-          if (p > 0) el.tabIndex = 0
-          else el.removeAttribute("tabindex")
+          el.tabIndex = p > 0 ? 0 : -1
         },
       }
     })
@@ -479,7 +483,7 @@ export function buildWidget(config: WidgetConfig, extend?: WidgetExtension): Wid
         reskinForAnchor(corner)
         const near = Math.max(0, 1 - distance / TEASER_REACH_PX)
         wrap.style.setProperty("--lk-near", near.toFixed(3))
-        bubble.style.pointerEvents = near < 0.5 ? "none" : ""
+        bubble.inert = near < 0.5
       },
     })
   }

@@ -68,7 +68,7 @@ export const CAPTION_PX = 14
 
 // The tab left on screen when the widget is docked off a side edge: pull or tap it to bring the widget back.
 const PEEK_CSS =
-  `.lk-peek{position:absolute;top:50%;transform:translateY(-50%);display:none;align-items:center;justify-content:center;height:96px;overflow:hidden;color:#fff;background:radial-gradient(120% 80% at 50% 0%,#3a3a44,#0b0b0f);box-shadow:0 10px 15px -3px rgba(0,0,0,.3);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;pointer-events:auto}` +
+  `.lk-peek{appearance:none;border:0;padding:0;margin:0;font:inherit;position:absolute;top:50%;transform:translateY(-50%);display:none;align-items:center;justify-content:center;height:96px;overflow:hidden;color:#fff;background:radial-gradient(120% 80% at 50% 0%,#3a3a44,#0b0b0f);box-shadow:0 10px 15px -3px rgba(0,0,0,.3);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;pointer-events:auto}` +
   `.lk-peek.on{display:flex}` +
   `.lk-peek-left{left:calc(100% - 1px);border-radius:0 16px 16px 0}` +
   `.lk-peek-right{right:calc(100% - 1px);border-radius:16px 0 0 16px}` +
