@@ -3,10 +3,10 @@ import { test } from "node:test"
 import { createTransport } from "../src/core/transport"
 import type { ClientTools } from "../src/core/types"
 import { HOST_COMMAND, PROTO_VERSION, TOOL_CALL, WIDGET_READY } from "../src/protocol"
-import { defineTool, isClientToolName, navigationTool } from "../src/tools"
+import { CLIENT_TOOLS, defineTool, isClientToolName, navigationTool, UserRejectedError } from "../src/tools"
 import { installDOM } from "./dom"
 
-function toolHarness(getTools: () => ClientTools) {
+function toolHarness(getTools: () => ClientTools, version = PROTO_VERSION) {
   const dom = installDOM()
   const originalChannel = Object.getOwnPropertyDescriptor(globalThis, "MessageChannel")
   class Port {
@@ -37,11 +37,12 @@ function toolHarness(getTools: () => ClientTools) {
   dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
     source: frame.contentWindow,
     origin: "https://lookalike.com",
-    data: { type: WIDGET_READY, version: PROTO_VERSION, instanceId: "tools-test" },
+    data: { type: WIDGET_READY, version, instanceId: "tools-test" },
   }))
   const port = ports[0]
   assert.ok(port)
   return {
+    setupErrors: [...errors],
     async call(name: string, args: unknown, id = "call-1") {
       port.messages.length = 0
       errors.length = 0
@@ -50,7 +51,11 @@ function toolHarness(getTools: () => ClientTools) {
       await new Promise(resolve => setImmediate(resolve))
       return { messages: [...port.messages], errors: [...errors], unhandled: [...unhandled] }
     },
-    sync: () => transport.syncClientTools(),
+    sync() {
+      port.messages.length = 0
+      transport.syncClientTools()
+      return [...port.messages]
+    },
     restore() {
       transport.destroy()
       if (originalChannel) Object.defineProperty(globalThis, "MessageChannel", originalChannel)
@@ -222,7 +227,7 @@ test("inherited tool names are neither presets nor executable registered handler
     assert.equal(isClientToolName(name), false)
     const result = await harness.call(name, {}, name)
     assert.deepEqual(result.messages, [])
-    assert.deepEqual(result.unhandled, [{ id: name, name, args: {} }])
+    assert.deepEqual(result.unhandled, [{ toolCallId: name, toolName: name, input: {}, id: name, name, args: {} }])
   }
   assert.equal(calls, 0)
 })
@@ -276,4 +281,109 @@ test("navigation callback failures become tool-result errors rather than success
   assertToolError(result, "router-failure")
   assert.equal(result.errors[0].message, "Router unavailable")
   assert.equal(calls, 1)
+})
+
+const emptyObject = { type: "object", properties: {}, additionalProperties: false } as const
+
+test("client-tool options reach the wire spec only when set, and a 2.0 embed is still accepted", async t => {
+  const harness = toolHarness(() => ({
+    plain: defineTool({ description: "Plain", parameters: emptyObject, handler: () => "ok" }),
+    notify: defineTool({ description: "Notify", parameters: emptyObject, expectsResponse: false, handler: () => "ok" }),
+    slow: defineTool({ description: "Slow", parameters: emptyObject, expectsResponse: true, timeoutSecs: 120, handler: () => "ok" }),
+    quick: { description: "Quick", parameters: emptyObject, timeoutSecs: 1, handler: () => "ok" },
+    navigateTo: async () => "navigated",
+  }), "2.0.0")
+  t.after(harness.restore)
+  assert.deepEqual(harness.setupErrors, [])
+  assert.deepEqual(harness.sync(), [{
+    type: HOST_COMMAND,
+    action: "set-client-tools",
+    payload: {
+      tools: {
+        plain: { description: "Plain", parameters: emptyObject },
+        notify: { description: "Notify", parameters: emptyObject, expects_response: false },
+        slow: { description: "Slow", parameters: emptyObject, expects_response: true, response_timeout_secs: 120 },
+        quick: { description: "Quick", parameters: emptyObject, response_timeout_secs: 1 },
+        navigateTo: CLIENT_TOOLS.navigateTo,
+      },
+    },
+  }])
+})
+
+test("defineTool accepts timeouts of 1 to 120 whole seconds only", () => {
+  for (const timeoutSecs of [0, 121, 1.5, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => defineTool({ description: "Wait", parameters: emptyObject, timeoutSecs, handler: () => "ok" }), RangeError)
+  }
+  for (const timeoutSecs of [1, 120]) {
+    assert.equal(defineTool({ description: "Wait", parameters: emptyObject, timeoutSecs, handler: () => "ok" }).timeoutSecs, timeoutSecs)
+  }
+})
+
+test("a declined action replies user_rejected without an error event; other failures reply as before", async t => {
+  const harness = toolHarness(() => ({
+    book: defineTool({ description: "Book", parameters: emptyObject, handler() { throw new UserRejectedError() } }),
+    // A copy of the class from another bundle is recognized by name.
+    other: { description: "Other", parameters: emptyObject, handler() { throw Object.assign(new Error("Not now"), { name: "UserRejectedError" }) } },
+    broken: defineTool({ description: "Broken", parameters: emptyObject, handler() { throw new Error("Calendar unavailable") } }),
+  }))
+  t.after(harness.restore)
+  const declined = await harness.call("book", {}, "book-1")
+  assert.deepEqual(declined.messages, [{
+    type: HOST_COMMAND, action: "tool-result", payload: { id: "book-1", error: "The visitor declined.", errorType: "user_rejected" },
+  }])
+  assert.deepEqual(declined.errors, [])
+  assert.deepEqual((await harness.call("other", {}, "other-1")).messages, [{
+    type: HOST_COMMAND, action: "tool-result", payload: { id: "other-1", error: "Not now", errorType: "user_rejected" },
+  }])
+  assertToolError(await harness.call("broken", {}, "broken-1"), "broken-1")
+})
+
+test("fire-and-forget tools run their handler and still reply, so an agent that waits is never stalled", async t => {
+  const ran: string[] = []
+  const quiet = (name: string, handler: () => unknown) => defineTool({
+    description: name, parameters: emptyObject, expectsResponse: false, handler() { ran.push(name); return handler() },
+  })
+  const harness = toolHarness(() => ({
+    show: quiet("show", () => "shown"),
+    fail: quiet("fail", () => { throw new Error("Banner failed") }),
+    decline: quiet("decline", () => { throw new UserRejectedError() }),
+  }))
+  t.after(harness.restore)
+  assert.deepEqual(await harness.call("show", {}, "show-1"), {
+    messages: [{ type: HOST_COMMAND, action: "tool-result", payload: { id: "show-1", result: "shown" } }], errors: [], unhandled: [],
+  })
+  assertToolError(await harness.call("fail", {}, "fail-1"), "fail-1")
+  assert.deepEqual(await harness.call("decline", {}, "decline-1"), {
+    messages: [{ type: HOST_COMMAND, action: "tool-result", payload: { id: "decline-1", error: "The visitor declined.", errorType: "user_rejected" } }],
+    errors: [],
+    unhandled: [],
+  })
+  assertToolError(await harness.call("show", { extra: true }, "invalid-1"), "invalid-1")
+  assert.deepEqual(ran, ["show", "fail", "decline"])
+})
+
+test("raw tool defs with invalid options drop them with one warning each and keep working", async t => {
+  const warnings: unknown[] = []
+  const originalWarn = console.warn
+  console.warn = (message: unknown) => { warnings.push(message) }
+  t.after(() => { console.warn = originalWarn })
+  // Plain JavaScript callers bypass the types.
+  const untyped = JSON.parse('{ "expectsResponse": "no", "timeoutSecs": 1.5 }')
+  const harness = toolHarness(() => ({
+    long: { description: "Long", parameters: emptyObject, timeoutSecs: 300, handler: () => "ok" },
+    loose: { description: "Loose", parameters: emptyObject, handler: () => "ok", ...untyped },
+  }))
+  t.after(harness.restore)
+  assert.deepEqual(harness.setupErrors, [])
+  assert.deepEqual(harness.sync(), [{
+    type: HOST_COMMAND,
+    action: "set-client-tools",
+    payload: { tools: { long: { description: "Long", parameters: emptyObject }, loose: { description: "Loose", parameters: emptyObject } } },
+  }])
+  assert.deepEqual(warnings, [
+    "[lookalike] clientTools.long.timeoutSecs must be whole seconds from 1 to 120, so it was ignored.",
+    "[lookalike] clientTools.loose.expectsResponse must be true or false, so it was ignored.",
+    "[lookalike] clientTools.loose.timeoutSecs must be whole seconds from 1 to 120, so it was ignored.",
+  ], "a second sync does not repeat the warnings")
+  assert.deepEqual((await harness.call("long", {}, "long-1")).messages, [{ type: HOST_COMMAND, action: "tool-result", payload: { id: "long-1", result: "ok" } }])
 })

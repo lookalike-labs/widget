@@ -1,17 +1,31 @@
-import type { ChatMode, ClientToolWireSpec, EmbedAnchor, EmbedControls, EmbedPosition, SessionOverrides, ThemeTokens } from "../protocol"
+import type { AgentState, ChatMode, ClientToolWireSpec, EmbedAnchor, EmbedControls, EmbedPosition, SessionOverrides, ThemeTokens } from "../protocol"
 import type { ClientToolSpec } from "../tools"
 
-export type { ChatMode, ClientToolWireSpec, EmbedAnchor, EmbedControls, EmbedPosition, SessionOverrides, ThemeTokens }
+export type { AgentState, ChatMode, ClientToolWireSpec, EmbedAnchor, EmbedControls, EmbedPosition, SessionOverrides, ThemeTokens }
 export type { ClientToolSpec }
 
 // A host-page function the avatar can invoke mid-conversation. The return
 // value (or thrown error) is sent back to the agent as the tool result.
 export type ClientTool = (args: unknown) => unknown | Promise<unknown>
 
+// How the agent waits for a client tool's result.
+export interface ClientToolOptions {
+  /** `false` lets the conversation continue at once: the handler still runs and its result is sent, but not awaited. Default `true`. */
+  expectsResponse?: boolean
+  /** Whole seconds from 1 to 120 that the agent waits for the result. Omit for the service default. */
+  timeoutSecs?: number
+}
+
+/** The answer to a `tool-call` event: the tool's output, an error, or the visitor's decline. */
+export type ToolResult =
+  | { toolCallId: string; output?: unknown; state?: "output-available" }
+  | { toolCallId: string; state: "output-error"; errorText: string }
+  | { toolCallId: string; state: "output-denied"; reason?: string }
+
 // A fully-declared client tool: the LLM-facing spec plus the handler that runs
 // in the host page. The spec is forwarded to the agent at session start; the
 // handler never leaves the page.
-export interface ClientToolDef extends ClientToolSpec {
+export interface ClientToolDef extends ClientToolSpec, ClientToolOptions {
   handler: ClientTool
 }
 
@@ -68,17 +82,29 @@ export type WidgetEventMap = {
   /** The session ended (any reason). */
   disconnect: []
   /** A complete message arrived (user or assistant). */
-  message: [{ role: "user" | "assistant"; content: string }]
+  message: [{ role: "user" | "assistant"; content: string; messageId?: string }]
   /** A streaming transcription line (question = user speech, answer = avatar). */
   transcript: [{ role: "user" | "assistant"; content: string; messageId: string; timestamp: number }]
   /** The live mode changed (text/audio/video). */
   "mode-change": [ChatMode]
   /** The avatar started/stopped speaking. */
   "speaking-change": [boolean]
+  /** What the avatar is doing: `idle` outside a conversation, then `listening`, `thinking` (working on her reply, tools and holding lines included) or `speaking`. Her turn is over when it returns to `listening`. */
+  "state-change": [AgentState]
   /** Frame size class changed (collapsed pill ↔ expanded ↔ minimized). */
   resize: [{ collapsed: boolean; mode: ChatMode | null; minimized: boolean }]
   /** The avatar invoked a host-page client tool. */
-  "tool-call": [{ id: string; name: string; args: unknown }]
+  "tool-call": [{
+    toolCallId: string
+    toolName: string
+    input: unknown
+    /** @deprecated Use `toolCallId`. */
+    id: string
+    /** @deprecated Use `toolName`. */
+    name: string
+    /** @deprecated Use `input`. */
+    args: unknown
+  }]
   /** A transport or runtime error. */
   error: [Error]
 }
@@ -97,8 +123,8 @@ export interface Widget {
   stop(): void
   /** Send a user message (a turn — the avatar responds). Starts a text session if none. */
   sendMessage(text: string): void
-  /** Inject silent LLM context (no user turn, no response). */
-  injectContext(text: string): void
+  /** Inject silent LLM context (no user turn, no response). With `contextId`, it replaces the earlier context sent with that id. */
+  injectContext(text: string, contextId?: string): void
   /** Make the avatar speak text verbatim (bypasses the LLM). */
   speak(text: string): void
   /** Switch the live mode (or open in it if not yet live). */
@@ -117,7 +143,9 @@ export interface Widget {
   /** Alias of stop()/collapse. */
   close(): void
 
-  /** Reply to a `tool-call` with a result (or error). */
+  /** Answer a `tool-call` event with the tool's output, an error (`state: "output-error"`) or the visitor's decline (`state: "output-denied"`). */
+  resolveTool(result: ToolResult): void
+  /** @deprecated Pass one object: `resolveTool({ toolCallId, output })`. */
   resolveTool(id: string, result: unknown, error?: string): void
 
   /** Update theme, overrides, teaser text, and merge clientTools. Pass clientTools: undefined to clear tools.

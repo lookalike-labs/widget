@@ -1,6 +1,6 @@
 import { createElement, useEffect, useRef } from "react"
 import { WIDGET_DOM_EVENTS, type LookalikeWidgetElement, type WidgetDOMEvent } from "../element"
-import type { WidgetConfig } from "../core/types"
+import type { AgentState, WidgetConfig } from "../core/types"
 
 export interface LookalikeWidgetProps extends Pick<WidgetConfig,
   "token" | "origin" | "modes" | "position" | "anchor" | "draggable" | "controls" | "theme" | "clientTools"
@@ -11,6 +11,8 @@ export interface LookalikeWidgetProps extends Pick<WidgetConfig,
   style?: React.CSSProperties
   /** Native widget event; event.type narrows the type of event.detail. */
   onEvent?: (event: WidgetDOMEvent) => void
+  /** What the avatar is doing: `idle`, `listening`, `thinking` or `speaking`. */
+  onStateChange?: (state: AgentState) => void
 }
 
 /** React 18+ adapter. The custom element owns loading and cleanup. */
@@ -29,7 +31,10 @@ export function LookalikeWidget(props: LookalikeWidgetProps) {
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const handleEvent = (event: WidgetDOMEvent) => latest.current.onEvent?.(event)
+    const handleEvent = (event: WidgetDOMEvent) => {
+      latest.current.onEvent?.(event)
+      if (event.type === "lookalike:state-change") latest.current.onStateChange?.(event.detail)
+    }
     WIDGET_DOM_EVENTS.forEach(type => el.addEventListener(type, handleEvent))
     return () => WIDGET_DOM_EVENTS.forEach(type => el.removeEventListener(type, handleEvent))
   }, [])

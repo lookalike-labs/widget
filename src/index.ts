@@ -5,7 +5,7 @@
 // protocol + the drag harness.
 
 export * from "./protocol"
-export { CLIENT_TOOLS, CLIENT_TOOL_NAMES, isClientToolName, defineTool, navigationTool } from "./tools"
+export { CLIENT_TOOLS, CLIENT_TOOL_NAMES, isClientToolName, defineTool, navigationTool, UserRejectedError } from "./tools"
 export type { ClientToolName, ClientToolSpec, NavigationToolOptions } from "./tools"
 
 export { attachDragHarness, PEEK_WIDTH } from "./drag"
@@ -26,7 +26,10 @@ export type {
   TeaserConfig,
   ClientTool,
   ClientToolDef,
+  ClientToolOptions,
   ClientTools,
+  ToolResult,
+  AgentState,
 } from "./core/types"
 
 export { LookalikeWidgetElement, defineLookalikeWidget } from "./element"

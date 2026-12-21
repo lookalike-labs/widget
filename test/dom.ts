@@ -24,7 +24,10 @@ export function installDOM() {
     previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
+  // Configurable so a test can stand in a phone (narrow / coarse pointer) or reduced motion.
   Object.defineProperty(dom.window, "matchMedia", {
+    configurable: true,
+    writable: true,
     value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   })
   return {

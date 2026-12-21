@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createTransport } from "../src/core/transport"
-import { HOST_INIT_CHANNEL, HOST_COMMAND, MESSAGE, PROTO_VERSION, WIDGET_READY } from "../src/protocol"
+import { HOST_INIT_CHANNEL, HOST_COMMAND, MESSAGE, PROTO_VERSION, WIDGET_ERROR, WIDGET_READY } from "../src/protocol"
 import { installDOM } from "./dom"
 
 test("handshake flushes tools before queued commands once and cleanup stops delivery", () => {
@@ -64,6 +64,10 @@ test("handshake flushes tools before queued commands once and cleanup stops deli
     assert.equal(channels.length, 1, "duplicate ready must not replay queued user turns")
     channels[0].port1.onmessage?.({ data: { type: MESSAGE, role: "assistant", content: "Hello" } })
     assert.deepEqual(messages, ["Hello"])
+    const errors: string[] = []
+    transport.emitter.on("error", error => errors.push(error.message))
+    channels[0].port1.onmessage?.({ data: { type: WIDGET_ERROR, message: "speak() was refused" } })
+    assert.deepEqual(errors, ["speak() was refused"], "a command the service refused reaches the host as an error")
     announce(frame.contentWindow, "reload")
     assert.equal(channels.length, 2)
     assert.equal(channels[0].port1.closed, true)

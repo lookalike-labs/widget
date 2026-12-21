@@ -18,3 +18,8 @@ export function validateToolArguments(schema: object, args: unknown): void {
     throw new Error(`Invalid tool arguments: ${detail}`)
   }
 }
+
+/** A client tool's `timeoutSecs`: whole seconds from 1 to 120. */
+export function isTimeoutSecs(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 120
+}
